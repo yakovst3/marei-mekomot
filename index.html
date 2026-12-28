@@ -67,7 +67,7 @@
 
   <div class="help">
     כל שורה היא בולט נפרד, ורשימה ארוכה ממשיכה לעמודים נוספים.<br>
-    ה-PDF נבנה מהעמודים כתמונה עם שכבת טקסט נסתרת, ולכן הטקסט שבו ניתן לחיפוש ולהעתקה.<br>
+    ה-PDF נבנה מהעמודים כתמונה, ולכן הטקסט שבו אינו ניתן לחיפוש או להעתקה.<br>
     הכותרת והמקורות נשארים בדפדפן ואינם נשלחים לשום מקום; ה-PDF נוצר במכשיר שלך.
   </div>
 
@@ -103,10 +103,10 @@ async function makeImages(title,sources) {
   if((title+sources).length>30000) throw new Error('הטקסט ארוך מדי. יש לפצל את הרשימה.');
   const bg=new Image();bg.src=BACKGROUND;
   await new Promise((resolve,reject)=>{bg.onload=resolve;bg.onerror=()=>reject(new Error('לא ניתן לטעון את הרקע'));});
-  let canvas,ctx,y,pageStart,count=0,pageLines=[];const pages=[];
+  let canvas,ctx,y,pageStart,count=0;const pages=[];
   function newPage(){
     if(++count>30) throw new Error('נוצרו יותר מ-30 עמודים. יש לפצל את הרשימה.');
-    pageLines=[];canvas=document.createElement('canvas');canvas.width=Math.ceil(W*S);canvas.height=Math.ceil(H*S);
+    canvas=document.createElement('canvas');canvas.width=Math.ceil(W*S);canvas.height=Math.ceil(H*S);
     ctx=canvas.getContext('2d');ctx.scale(S,S);ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
     ctx.drawImage(bg,0,0,W,H);ctx.fillStyle='#000';ctx.direction='rtl';ctx.textBaseline='top';ctx.textAlign='center';
     // Original DOCX: Times New Roman, bold, 36 pt; paragraph rules
@@ -116,15 +116,15 @@ async function makeImages(title,sources) {
     ctx.beginPath();ctx.moveTo(133.2,138);ctx.lineTo(W-133.2,138);
     ctx.moveTo(133.2,202);ctx.lineTo(W-133.2,202);ctx.stroke();
     ctx.fillStyle='#000';ctx.font='bold 36px "Times New Roman",Times,serif';
-    ctx.textBaseline='alphabetic';ctx.fillText('מראה מקומות',W/2,183.5);pageLines.push({text:'מראה מקומות',size:36,x:W/2,y:183.5,width:ctx.measureText('מראה מקומות').width,align:'center',baseline:true});
+    ctx.textBaseline='alphabetic';ctx.fillText('מראה מקומות',W/2,183.5);
     ctx.restore();
     ctx.font='bold 18px "Times New Roman",Times,serif';
     const lines=wrap(title,ctx,430);if(lines.length>8) throw new Error('הכותרת ארוכה מדי. יש לקצר אותה.');
-    let ty=226;for(const line of lines){ctx.fillText(line,W/2,ty);pageLines.push({text:line,size:18,x:W/2,y:ty,width:ctx.measureText(line).width,align:'center'});ty+=24;}
+    let ty=226;for(const line of lines){ctx.fillText(line,W/2,ty);ty+=24;}
     ctx.font='18px "Times New Roman",Times,serif';ctx.textAlign='right';y=Math.max(307,ty+30);pageStart=y;
   }
   async function finishPage(){
-    pages.push({url:canvas.toDataURL('image/jpeg',0.94),w:canvas.width,h:canvas.height,lines:pageLines});
+    pages.push({url:canvas.toDataURL('image/jpeg',0.94),w:canvas.width,h:canvas.height});
     canvas.width=1;canvas.height=1;await new Promise(r=>setTimeout(r,0));
   }
   newPage();
@@ -134,83 +134,27 @@ async function makeImages(title,sources) {
     for(let i=0;i<lines.length;i++){
       if(y+24>744){await finishPage();newPage();}
       if(i===0){ctx.beginPath();ctx.arc(478,y+12,4.5,0,Math.PI*2);ctx.fill();}
-      ctx.fillText(lines[i],457,y);pageLines.push({text:lines[i],size:18,x:457,y:y,width:ctx.measureText(lines[i]).width,align:'right'});y+=24;
+      ctx.fillText(lines[i],457,y);y+=24;
     }y+=10;
   }
   await finishPage();return pages;
 }
-// Small PDF 1.3 writer: each rendered page JPEG becomes one A4 page, with an
-// invisible text layer (visual-order glyphs + ToUnicode) so the text stays searchable.
-function bidiVisual(s){
-  const cls=c=>{const n=c.codePointAt(0);
-    if(n>=0x590&&n<=0x5FF)return 'R';
-    if(c>='0'&&c<='9')return 'L';
-    if(/\p{L}/u.test(c))return 'L';
-    return 'N';};
-  const runs=[];
-  for(const c of s){const k=cls(c);
-    if(runs.length&&runs[runs.length-1][0]===k)runs[runs.length-1][1]+=c;
-    else runs.push([k,c]);}
-  runs.forEach((r,i)=>{if(r[0]==='N'){
-    const prev=i?runs[i-1][0]:'R',next=i+1<runs.length?runs[i+1][0]:'R';
-    r[0]=prev===next?prev:'R';}});
-  const merged=[];
-  for(const r of runs){
-    if(merged.length&&merged[merged.length-1][0]===r[0])merged[merged.length-1][1]+=r[1];
-    else merged.push([r[0],r[1]]);}
-  let out='';
-  for(let i=merged.length-1;i>=0;i--)
-    out+=merged[i][0]==='R'?Array.from(merged[i][1]).reverse().join(''):merged[i][1];
-  return out;
-}
-function utf16Hex(s){
-  let out='';
-  for(let i=0;i<s.length;i++)out+=s.charCodeAt(i).toString(16).padStart(4,'0').toUpperCase();
-  return out;
-}
+// Small PDF 1.3 writer: each rendered page JPEG becomes one A4 page.
 function makePDF(pages){
   const parts=[],offsets=[0];let size=0;
   function add(x){const bytes=typeof x==='string'?new TextEncoder().encode(x):x;parts.push(bytes);size+=bytes.length;}
   function object(id,head,bytes){offsets[id]=size;add(id+' 0 obj\n'+head);if(bytes){add('\nstream\n');add(bytes);add('\nendstream');}add('\nendobj\n');}
-  const fontId=3+3*pages.length;
-  const chars=new Set();
-  pages.forEach(p=>(p.lines||[]).forEach(l=>{for(const c of l.text){const n=c.codePointAt(0);if(n<=0xFFFF)chars.add(n);}}));
   add('%PDF-1.3\n');
   object(1,'<< /Type /Catalog /Pages 2 0 R >>');
   object(2,'<< /Type /Pages /Count '+pages.length+' /Kids ['+pages.map((_,i)=>(3+3*i)+' 0 R').join(' ')+'] >>');
   pages.forEach((p,i)=>{
     const id=3+3*i;
     const jpeg=Uint8Array.from(atob(p.url.split(',')[1]),c=>c.charCodeAt(0));
-    let commands='q '+W+' 0 0 '+H+' 0 0 cm /Im0 Do Q\n';
-    for(const l of (p.lines||[])){
-      const visual=Array.from(bidiVisual(l.text)).filter(c=>c.codePointAt(0)<=0xFFFF).join('');
-      if(!visual)continue;
-      const left=l.align==='center'?l.x-l.width/2:l.x-l.width;
-      const baseline=H-(l.baseline?l.y:l.y+l.size*0.8);
-      const natural=visual.length*l.size*0.5;
-      const tz=natural?Math.max(20,Math.min(400,100*l.width/natural)):100;
-      commands+='BT /F1 '+l.size+' Tf 3 Tr '+tz.toFixed(1)+' Tz 1 0 0 1 '+left.toFixed(1)+' '+baseline.toFixed(1)+' Tm <'+utf16Hex(visual)+'> Tj ET\n';
-    }
-    object(id,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /XObject << /Im0 '+(id+1)+' 0 R >> /Font << /F1 '+fontId+' 0 R >> >> /Contents '+(id+2)+' 0 R >>');
+    const commands='q '+W+' 0 0 '+H+' 0 0 cm /Im0 Do Q\n';
+    object(id,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /XObject << /Im0 '+(id+1)+' 0 R >> >> /Contents '+(id+2)+' 0 R >>');
     object(id+1,'<< /Type /XObject /Subtype /Image /Width '+p.w+' /Height '+p.h+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>',jpeg);
     object(id+2,'<< /Length '+new TextEncoder().encode(commands).length+' >>',new TextEncoder().encode(commands));
   });
-  const sorted=[...chars].sort((a,b)=>a-b);
-  let cmap='/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n'+
-    '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n'+
-    '/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n'+
-    '1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n';
-  for(let i=0;i<sorted.length;i+=100){
-    const chunk=sorted.slice(i,i+100);
-    cmap+=chunk.length+' beginbfchar\n';
-    for(const c of chunk){const h=c.toString(16).padStart(4,'0').toUpperCase();cmap+='<'+h+'> <'+h+'>\n';}
-    cmap+='endbfchar\n';
-  }
-  cmap+='endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n';
-  object(fontId,'<< /Type /Font /Subtype /Type0 /BaseFont /HiddenText /Encoding /Identity-H /DescendantFonts ['+(fontId+1)+' 0 R] /ToUnicode '+(fontId+3)+' 0 R >>');
-  object(fontId+1,'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /HiddenText /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor '+(fontId+2)+' 0 R /DW 500 >>');
-  object(fontId+2,'<< /Type /FontDescriptor /FontName /HiddenText /Flags 4 /FontBBox [0 -200 1000 900] /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>');
-  object(fontId+3,'<< /Length '+new TextEncoder().encode(cmap).length+' >>',new TextEncoder().encode(cmap));
   const xref=size;add('xref\n0 '+offsets.length+'\n0000000000 65535 f \n');
   for(let i=1;i<offsets.length;i++)add(String(offsets[i]).padStart(10,'0')+' 00000 n \n');
   add('trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n');
